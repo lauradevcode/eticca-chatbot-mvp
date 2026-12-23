@@ -24,6 +24,7 @@ const EVO_URL = (process.env.EVOLUTION_API_URL || '').replace(/\/$/,'');
 const EVO_KEY = process.env.EVOLUTION_API_KEY || '';
 const EVO_INSTANCE = process.env.EVOLUTION_INSTANCE || 'eticca';
 const EVO_WEBHOOK_SECRET = process.env.EVOLUTION_WEBHOOK_SECRET || '';
+const EVO_WEBHOOK_TOKEN = process.env.EVOLUTION_WEBHOOK_TOKEN || '';
 const GRAPH_VERSION = process.env.META_GRAPH_VERSION || 'v26.0';
 if(!process.env.DATABASE_URL || ADMIN_PASSWORD.length<12 || SECRET.length<24) {
   console.error('Faltam DATABASE_URL, ADMIN_PASSWORD (min 12) ou SESSION_SECRET (min 24).');
@@ -76,30 +77,35 @@ const json=express.json({limit:'150kb'});
 app.get('/health',async(req,res)=>{try{await q('SELECT 1');res.json({ok:true,metaSendEnabled:SEND_ENABLED})}catch{res.status(503).json({ok:false})}});
 app.post('/webhook/evolution',express.json({limit:'512kb'}),async(req,res)=>{
  if(PROVIDER!=='evolution') return res.sendStatus(404);
- // Aceita o segredo dedicado ou a chave da Evolution enviada no header apikey.
- // Nunca processa webhook sem credencial valida.
+ // A Evolution pode não enviar cabeçalhos customizados. Aceitamos também
+ // um token dedicado na query string, configurado na URL do webhook.
+ // A chave da API da Evolution NÃO é aceita na URL para evitar vazamento.
  const matchesSecret=(provided,expected)=>{
-  if(!provided||!expected)return false;
+  if(typeof provided!=='string'||!provided||!expected)return false;
   const a=Buffer.from(provided),b=Buffer.from(expected);
   return a.length===b.length&&crypto.timingSafeEqual(a,b);
  };
- const authorized=matchesSecret(String(req.get('x-eticca-webhook-secret')||''),EVO_WEBHOOK_SECRET)
-  ||matchesSecret(String(req.get('apikey')||''),EVO_KEY);
- if(!EVO_WEBHOOK_SECRET&&!EVO_KEY)return res.sendStatus(503);
- if(!authorized)return res.sendStatus(403);
+ const authorized=matchesSecret(req.get('x-eticca-webhook-secret')||'',EVO_WEBHOOK_SECRET)
+  ||matchesSecret(req.get('apikey')||'',EVO_KEY)
+  ||matchesSecret(req.query.token,EVO_WEBHOOK_TOKEN);
+ if(!EVO_WEBHOOK_SECRET&&!EVO_KEY&&!EVO_WEBHOOK_TOKEN)return res.sendStatus(503);
+ if(!authorized){console.warn('Evolution webhook: credencial ausente ou invalida');return res.sendStatus(403)};
  const event=String(req.body?.event||'').toLowerCase().replace(/_/g,'.');
  if(event!=='messages.upsert')return res.sendStatus(200);
- if(req.body?.instance && req.body.instance!==EVO_INSTANCE)return res.sendStatus(200);
+ if(req.body?.instance && req.body.instance!==EVO_INSTANCE){console.warn('Evolution webhook: instancia diferente');return res.sendStatus(200)};
  const data=req.body?.data||{};
  const items=Array.isArray(data)?data:[data];
  try{for(const m of items){
   const key=m?.key||{};
   if(key.fromMe || !key.id || !key.remoteJid || key.remoteJid.endsWith('@g.us') || key.remoteJid==='status@broadcast')continue;
-  const wa=key.remoteJid.endsWith('@s.whatsapp.net')?key.remoteJid.split('@')[0]:null;
-  if(!wa)continue;
+  // Identificadores @lid não são telefones: usar o JID alternativo quando presente.
+  const candidateJids=[key.remoteJid,key.remoteJidAlt,m.remoteJidAlt,m.participantAlt].filter(x=>typeof x==='string');
+  const phoneJid=candidateJids.find(j=>/^\d+@s\.whatsapp\.net$/.test(j));
+  const wa=phoneJid?.split('@')[0]||null;
+  if(!wa){console.warn('Evolution webhook: contato sem telefone resolvido (possivel LID)');continue;}
   const msg=m.message||{};
   const body=msg.conversation||msg.extendedTextMessage?.text||msg.ephemeralMessage?.message?.conversation||msg.ephemeralMessage?.message?.extendedTextMessage?.text;
-  if(typeof body==='string' && body.trim())await handleInbound('evo:'+key.id,wa,body.slice(0,1000));
+  if(typeof body==='string' && body.trim()){await handleInbound('evo:'+key.id,wa,body.slice(0,1000));console.info('Evolution webhook: mensagem recebida e processada')}
  }}catch(e){console.error('Evolution webhook:',e.message);return res.status(500).json({error:'retry'})}
  return res.sendStatus(200);
 });
