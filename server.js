@@ -45,9 +45,11 @@ const seedMenus = [
  {id:'eticca',title:'ETICCA',body:'Qual assunto você deseja tratar?',options:[{label:'Loja',next:'loja'},{label:'Treinamento',reply:'Conheça nossos treinamentos ETICCA!\n\nConfira as informações e os treinamentos disponíveis:\nhttps://www.eticcaparatodos.com.br/treinamentos/\n\nCurso de Capelania — pagamento: R$ 300,00\nhttps://mpago.la/2EjLzZF\n\nAtenção: o link de pagamento pode demorar um pouquinho para abrir. Aguarde alguns instantes até carregar completamente.\n\nSe precisar de ajuda, nossa equipe poderá continuar seu atendimento.',handoff:true},{label:'Inteligência Interpessoal',reply:'Você escolheu Inteligência Interpessoal. Nossa equipe continuará o atendimento.',handoff:true},{label:'Coach',reply:'Você escolheu Coach. Nossa equipe continuará o atendimento.',handoff:true},{label:'Capelania',reply:'Conheça nossos treinamentos ETICCA!\n\nConfira as informações e os treinamentos disponíveis:\nhttps://www.eticcaparatodos.com.br/treinamentos/\n\nCurso de Capelania — pagamento: R$ 300,00\nhttps://mpago.la/2EjLzZF\n\nAtenção: o link de pagamento pode demorar um pouquinho para abrir. Aguarde alguns instantes até carregar completamente.\n\nSe precisar de ajuda, nossa equipe poderá continuar seu atendimento.',handoff:true},{label:'Dúvidas, elogios e sugestões',reply:'Descreva sua mensagem. Nossa equipe dará continuidade ao atendimento.',handoff:true},{label:'Voltar ao início',next:'inicio'}]},
  {id:'loja',title:'ETICCA · Loja',body:'Escolha a categoria de produtos:',options:[{label:'Para você',reply:'Você escolheu produtos para você. Nossa equipe poderá apresentar as opções disponíveis.',handoff:true},{label:'Para coachees',reply:'Você escolheu produtos para coachees. Nossa equipe continuará o atendimento.',handoff:true},{label:'Voltar à ETICCA',next:'eticca'},{label:'Menu principal',next:'inicio'}]}
 ];
-// Atualiza somente respostas padrão antigas; não substitui personalizações do painel.
-const trainingReply = "Conheça nossos treinamentos ETICCA!\\n\\nConfira as informações e os treinamentos disponíveis:\\nhttps://www.eticcaparatodos.com.br/treinamentos/\\n\\nCurso de Capelania — pagamento: R$ 300,00\\nhttps://mpago.la/2EjLzZF\\n\\nAtenção: o link de pagamento pode demorar um pouquinho para abrir. Aguarde alguns instantes até carregar completamente.\\n\\nSe precisar de ajuda, nossa equipe poderá continuar seu atendimento.";
-const legacyTrainingReplies = ["Você escolheu Treinamento. Nossa equipe dará continuidade ao atendimento.","Você escolheu Capelania. Nossa equipe continuará o atendimento."];
+// Textos de atendimento com quebras de linha reais; URLs em linhas separadas.
+const capelaniaInfo = 'Curso de Capelania ETICCA\\n\\nConheça o treinamento, conteúdo e informações:\\nhttps://www.eticcaparatodos.com.br/treinamentos/\\n\\nValor informado: R$ 300,00.\\n\\nPara receber o link de pagamento, digite 1.\\nPara falar com uma atendente, digite 2.\\nPara voltar à ETICCA, digite 3.';
+const capelaniaMenu = {id:'capelania',title:'Capelania',body:'Curso de Capelania ETICCA\\n\\nInformações sobre os treinamentos:\\nhttps://www.eticcaparatodos.com.br/treinamentos/\\n\\nValor informado: R$ 300,00. Como deseja continuar?',options:[{label:'Receber link de pagamento',next:'capelania_pagamento'},{label:'Falar com uma atendente',reply:'Certo! Seu atendimento será encaminhado para nossa equipe. Escreva sua dúvida nesta conversa e aguarde o retorno.',handoff:true},{label:'Voltar à ETICCA',next:'eticca'}]};
+const pagamentoMenu = {id:'capelania_pagamento',title:'Pagamento Capelania',body:'Curso de Capelania ETICCA — R$ 300,00\\n\\nLink de pagamento:\\nhttps://mpago.la/2EjLzZF\\n\\nApós concluir, guarde o comprovante. O pagamento não é confirmado automaticamente por este chatbot.\\n\\nPrecisa de ajuda?',options:[{label:'Falar com uma atendente',reply:'Certo! Sua solicitação foi encaminhada à equipe. Se já pagou, informe aqui para que a equipe confira o pagamento.',handoff:true},{label:'Voltar à Capelania',next:'capelania'},{label:'Menu principal',next:'inicio'}]};
+const atendenteOption = {label:'Falar com uma atendente',reply:'Seu atendimento foi encaminhado para nossa equipe. Escreva sua dúvida nesta conversa e aguarde o retorno.',handoff:true};
 const defaultSettings={enabled:true,mode:'always',start:'08:00',end:'18:00',days:[1,2,3,4,5],delaySeconds:3,timezone:'America/Sao_Paulo',welcomeMenu:'inicio'};
 async function init(){
  await q(`CREATE TABLE IF NOT EXISTS app_settings (id int PRIMARY KEY, data jsonb NOT NULL)`);
@@ -67,8 +69,39 @@ async function init(){
        ELSE item END ORDER BY ord)
    FROM jsonb_array_elements(options) WITH ORDINALITY AS arr(item,ord)
  ) WHERE id=$1 AND options::text LIKE '%' || $2 || '%'`,['eticca',"https://www.mercadopago.com.br/checkout/v1/payment/redirect/68f0fbb1-fc42-4afb-94c4-01aceb3d86c3/payment-option-form/?source=link&router-request-id=28408101-891d-4480-9fb0-f4070250aca6&preference-id=3937523841-6c5cea48-8142-4ae5-b27a-0a9358059914&p=68d3941f82567aee94acffa5d79df703",'https://mpago.la/2EjLzZF']);
- // Migração idempotente: preserva opções personalizadas e atualiza somente respostas originais.
- await q(`UPDATE flow_menus SET options=(SELECT jsonb_agg(CASE WHEN item->>'reply' = ANY($2::text[]) THEN jsonb_set(item,'{reply}',to_jsonb($3::text)) ELSE item END ORDER BY ord) FROM jsonb_array_elements(options) WITH ORDINALITY AS arr(item,ord)) WHERE id=$1 AND options @> '[{"label":"Treinamento"}]'::jsonb`,['eticca',legacyTrainingReplies,trainingReply]);
+
+ // Acrescenta os menus novos sem substituir menus personalizados já existentes.
+ for(const m of [capelaniaMenu,pagamentoMenu]){
+  await q('INSERT INTO flow_menus(id,title,body,options,position) VALUES($1,$2,$3,$4,(SELECT coalesce(max(position),0)+1 FROM flow_menus)) ON CONFLICT DO NOTHING',[m.id,m.title,m.body,JSON.stringify(m.options)]);
+ }
+ // Corrige apenas respostas antigas de Capelania/Treinamento com link conhecido.
+ // Preserva qualquer resposta personalizada que não corresponda ao conteúdo antigo.
+ const currentMenus=await q("SELECT id,options FROM flow_menus WHERE id IN ('eticca','inicio','igreen','loja')");
+ for(const menu of currentMenus.rows){
+  let changed=false;
+  const opts=menu.options.map(opt=>{
+   const o={...opt};
+   if(menu.id==='eticca'&&['Capelania','Treinamento'].includes(o.label)&&typeof o.reply==='string'&&
+      (o.reply.includes('mpago.la/2EjLzZF')||o.reply.includes('mercadopago.com.br/checkout/v1/payment/redirect')||
+       /^Você escolheu (Capelania|Treinamento)\./.test(o.reply))){
+    delete o.reply;delete o.handoff;o.next='capelania';changed=true;
+   }
+   return o;
+  });
+  if(menu.id==='eticca'&&!opts.some(o=>o.label==='Capelania')){opts.push({label:'Capelania',next:'capelania'});changed=true;}
+  if(!opts.some(o=>o.label==='Falar com uma atendente')){opts.push({...atendenteOption});changed=true;}
+  if(changed)await q('UPDATE flow_menus SET options=$2 WHERE id=$1',[menu.id,JSON.stringify(opts)]);
+ }
+ // Corrige mensagens antigas que tenham sequências literais de quebra de linha.
+ const allMenus=await q('SELECT id,body,options FROM flow_menus');
+ for(const menu of allMenus.rows){
+  const fix=s=>typeof s==='string'?s.replace(/\\\\r\\\\n|\\\\n/g,'\\n'):s;
+  const body=fix(menu.body);
+  const options=menu.options.map(o=>({...o,reply:fix(o.reply)}));
+  if(body!==menu.body||options.some((o,i)=>o.reply!==menu.options[i].reply))
+   await q('UPDATE flow_menus SET body=$2,options=$3 WHERE id=$1',[menu.id,body,JSON.stringify(options)]);
+ }
+
 }
 function sessionToken(exp){ const body=Buffer.from(JSON.stringify({exp})).toString('base64url');const sig=crypto.createHmac('sha256',SECRET).update(body).digest('base64url');return `${body}.${sig}`; }
 function auth(req,res,next){const t=(req.headers.cookie||'').split(';').map(x=>x.trim()).find(x=>x.startsWith('eticca_session='))?.slice(15); if(!t)return res.status(401).json({error:'Sessão não autenticada'});const [body,sig]=t.split('.');if(!body||!sig)return res.status(401).json({error:'Sessão inválida'});const expected=crypto.createHmac('sha256',SECRET).update(body).digest();let given;try{given=Buffer.from(sig,'base64url')}catch{return res.status(401).json({error:'Sessão inválida'})}if(given.length!==expected.length||!crypto.timingSafeEqual(given,expected))return res.status(401).json({error:'Sessão inválida'});try{if(JSON.parse(Buffer.from(body,'base64url').toString()).exp<Date.now())return res.status(401).json({error:'Sessão expirada'})}catch{return res.status(401).json({error:'Sessão inválida'})}next();}
@@ -154,8 +187,12 @@ app.delete('/api/menus/:id',async(req,res)=>{const s=await settings();if(req.par
 app.get('/api/conversations',async(req,res)=>res.json((await q('SELECT wa_id,menu_id,paused,updated_at FROM contacts ORDER BY updated_at DESC LIMIT 100')).rows));
 app.post('/api/conversations/:wa/resume',async(req,res)=>{await q("UPDATE contacts SET paused=false,menu_id='inicio',updated_at=now() WHERE wa_id=$1",[req.params.wa]);res.json({ok:true})});
 app.get('/api/outgoing',async(req,res)=>res.json((await q('SELECT id,wa_id,body,status,attempts,error,due_at,sent_at FROM outgoing ORDER BY id DESC LIMIT 100')).rows));
-function renderMenu(m){return `${m.body}\n\n${m.options.map((o,i)=>`${i+1}. ${o.label}`).join('\n')}\n\nDigite o número da opção ou MENU para reiniciar.`}
-function computeChoice(text,m,all,home){const normalized=text.trim().toLowerCase();if(['menu','inicio','início','0'].includes(normalized)||/^(oi+|ol[aá]+|opa|bom dia|boa tarde|boa noite|hey|hello|iniciar|começar)[!.\s]*$/i.test(normalized)){const start=all.find(x=>x.id===home)||all[0];return {menuId:start.id,reply:renderMenu(start),handoff:false}}
+function renderMenu(m){return `${m.body}\n\n${m.options.map((o,i)=>`${i+1}. ${o.label}`).join('\n')}\n\nDigite o número da opção, MENU para reiniciar ou 9 para falar com uma atendente.`}
+function computeChoice(text,m,all,home){const normalized=text.trim().toLowerCase();if(['atendente','humano','pessoa','falar com atendente','falar com uma pessoa','9'].includes(normalized)){
+ const start=all.find(x=>x.id===home)||all[0];
+ return {menuId:m.id,reply:'Seu atendimento foi encaminhado para nossa equipe. Escreva sua dúvida nesta conversa e aguarde o retorno.',handoff:true};
+ }
+ if(['menu','inicio','início','0'].includes(normalized)||/^(oi+|ol[aá]+|opa|bom dia|boa tarde|boa noite|hey|hello|iniciar|começar)[!.\s]*$/i.test(normalized)){const start=all.find(x=>x.id===home)||all[0];return {menuId:start.id,reply:renderMenu(start),handoff:false}}
  const index=/^\d+$/.test(normalized)?Number(normalized)-1:-1;
  const opt=m.options[index]||m.options.find(o=>o.label.toLowerCase()===normalized);
  if(!opt)return {menuId:m.id,reply:`Não identifiquei sua escolha.\n\n${renderMenu(m)}`,handoff:false};
@@ -165,7 +202,7 @@ function computeChoice(text,m,all,home){const normalized=text.trim().toLowerCase
 app.post('/api/simulate',async(req,res)=>{const all=await menus();const s=await settings();const m=all.find(x=>x.id===req.body?.menuId)||all.find(x=>x.id===s.welcomeMenu)||all[0];if(!m)return res.status(400).json({error:'Sem menus'});if(!req.body?.message)return res.json({menuId:m.id,reply:renderMenu(m),handoff:false});res.json(computeChoice(String(req.body.message).slice(0,200),m,all,s.welcomeMenu))});
 function isActive(s){if(!s.enabled)return false;if(s.mode==='always')return true;let parts;try{parts=new Intl.DateTimeFormat('en-US',{timeZone:s.timezone||'America/Sao_Paulo',weekday:'short',hour:'2-digit',minute:'2-digit',hour12:false}).formatToParts(new Date())}catch{return false}const get=t=>parts.find(p=>p.type===t)?.value;const day=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].indexOf(get('weekday'));const hm=`${String(get('hour')).padStart(2,'0')}:${get('minute')}`;const inDay=s.days.includes(day);const inTime=s.start<=s.end ? hm>=s.start&&hm<s.end : hm>=s.start||hm<s.end;const inBusiness=inDay&&inTime;return s.mode==='business'?inBusiness:!inBusiness}
 async function handleInbound(id,wa,text){const client=await pool.connect();try{await client.query('BEGIN');const inserted=await client.query('INSERT INTO incoming(message_id,wa_id,text) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING message_id',[id,wa,text]);if(!inserted.rowCount){await client.query('COMMIT');return}
- const newContact=await client.query('INSERT INTO contacts(wa_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING wa_id',[wa]);const cr=await client.query('SELECT * FROM contacts WHERE wa_id=$1 FOR UPDATE',[wa]);const c=cr.rows[0];const sr=await client.query('SELECT data FROM app_settings WHERE id=1');const s=sr.rows[0].data;if(!isActive(s)||c.paused){await client.query('COMMIT');return}
+ const newContact=await client.query('INSERT INTO contacts(wa_id) VALUES($1) ON CONFLICT DO NOTHING RETURNING wa_id',[wa]);const cr=await client.query('SELECT * FROM contacts WHERE wa_id=$1 FOR UPDATE',[wa]);const c=cr.rows[0];const sr=await client.query('SELECT data FROM app_settings WHERE id=1');const s=sr.rows[0].data;if(!isActive(s)){await client.query('COMMIT');return}if(c.paused&&!/^(menu|in[ií]cio|0)$/i.test(text.trim())){await client.query('COMMIT');return}
  const mr=await client.query('SELECT * FROM flow_menus ORDER BY position');const all=mr.rows;const m=all.find(x=>x.id===c.menu_id)||all.find(x=>x.id===s.welcomeMenu)||all[0];if(!m){await client.query('COMMIT');return}
  const result=newContact.rowCount?computeChoice('MENU',m,all,s.welcomeMenu):computeChoice(text,m,all,s.welcomeMenu);
  await client.query('UPDATE contacts SET menu_id=$2,paused=$3,updated_at=now() WHERE wa_id=$1',[wa,result.menuId,result.handoff]);
