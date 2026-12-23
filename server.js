@@ -18,17 +18,25 @@ const VERIFY_TOKEN = process.env.META_VERIFY_TOKEN || '';
 const APP_SECRET = process.env.META_APP_SECRET || '';
 const PHONE_ID = process.env.META_PHONE_NUMBER_ID || '';
 const ACCESS_TOKEN = process.env.META_ACCESS_TOKEN || '';
-const SEND_ENABLED = process.env.META_SEND_ENABLED === 'true';
+const PROVIDER = (process.env.WHATSAPP_PROVIDER || 'meta').toLowerCase();
+const SEND_ENABLED = PROVIDER === 'evolution' ? process.env.EVOLUTION_SEND_ENABLED === 'true' : process.env.META_SEND_ENABLED === 'true';
+const EVO_URL = (process.env.EVOLUTION_API_URL || '').replace(/\/$/,'');
+const EVO_KEY = process.env.EVOLUTION_API_KEY || '';
+const EVO_INSTANCE = process.env.EVOLUTION_INSTANCE || 'eticca';
+const EVO_WEBHOOK_SECRET = process.env.EVOLUTION_WEBHOOK_SECRET || '';
 const GRAPH_VERSION = process.env.META_GRAPH_VERSION || 'v26.0';
 if(!process.env.DATABASE_URL || ADMIN_PASSWORD.length<12 || SECRET.length<24) {
   console.error('Faltam DATABASE_URL, ADMIN_PASSWORD (min 12) ou SESSION_SECRET (min 24).');
   process.exit(1);
 }
-if (SEND_ENABLED && (!APP_SECRET || !PHONE_ID || !ACCESS_TOKEN || !VERIFY_TOKEN)) {
+if (PROVIDER === 'meta' && SEND_ENABLED && (!APP_SECRET || !PHONE_ID || !ACCESS_TOKEN || !VERIFY_TOKEN)) {
   console.error('Envio ativo requer META_APP_SECRET, META_PHONE_NUMBER_ID, META_ACCESS_TOKEN e META_VERIFY_TOKEN.');
   process.exit(1);
 }
+if (!['meta','evolution'].includes(PROVIDER)) throw new Error('WHATSAPP_PROVIDER inválido');
+if (PROVIDER === 'evolution' && SEND_ENABLED && (!EVO_URL || !EVO_KEY)) throw new Error('Evolution requer EVOLUTION_API_URL e EVOLUTION_API_KEY');
 const pool = new pg.Pool({connectionString:process.env.DATABASE_URL, max:6, connectionTimeoutMillis:10000});
+pool.on('error',e=>console.error('Postgres idle:',e.message));
 const q=(sql,args=[])=>pool.query(sql,args);
 const seedMenus = [
  {id:'inicio', title:'Menu principal',body:'Olá! Seja bem-vindo(a) ao nosso atendimento. Escolha uma área:',options:[{label:'IGREEN',next:'igreen'},{label:'ETICCA',next:'eticca'}]},
@@ -66,6 +74,28 @@ function auth(req,res,next){const t=(req.headers.cookie||'').split(';').map(x=>x
 function sameOrigin(req,res,next){if(['GET','HEAD','OPTIONS'].includes(req.method))return next();const origin=req.get('origin');const host=req.get('x-forwarded-host')||req.get('host');if(origin){try{if(new URL(origin).host!==host)return res.status(403).json({error:'Origem não permitida'})}catch{return res.sendStatus(403)}}next()}
 const json=express.json({limit:'150kb'});
 app.get('/health',async(req,res)=>{try{await q('SELECT 1');res.json({ok:true,metaSendEnabled:SEND_ENABLED})}catch{res.status(503).json({ok:false})}});
+app.post('/webhook/evolution',express.json({limit:'512kb'}),async(req,res)=>{
+ if(PROVIDER!=='evolution') return res.sendStatus(404);
+ if(!EVO_WEBHOOK_SECRET) return res.sendStatus(503);
+ const provided=String(req.get('x-eticca-webhook-secret')||'');
+ const a=Buffer.from(provided),b=Buffer.from(EVO_WEBHOOK_SECRET);
+ if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return res.sendStatus(403);
+ const event=String(req.body?.event||'').toLowerCase().replace(/_/g,'.');
+ if(event!=='messages.upsert')return res.sendStatus(200);
+ if(req.body?.instance && req.body.instance!==EVO_INSTANCE)return res.sendStatus(200);
+ const data=req.body?.data||{};
+ const items=Array.isArray(data)?data:[data];
+ try{for(const m of items){
+  const key=m?.key||{};
+  if(key.fromMe || !key.id || !key.remoteJid || key.remoteJid.endsWith('@g.us') || key.remoteJid==='status@broadcast')continue;
+  const wa=key.remoteJid.endsWith('@s.whatsapp.net')?key.remoteJid.split('@')[0]:null;
+  if(!wa)continue;
+  const msg=m.message||{};
+  const body=msg.conversation||msg.extendedTextMessage?.text||msg.ephemeralMessage?.message?.conversation||msg.ephemeralMessage?.message?.extendedTextMessage?.text;
+  if(typeof body==='string' && body.trim())await handleInbound('evo:'+key.id,wa,body.slice(0,1000));
+ }}catch(e){console.error('Evolution webhook:',e.message);return res.status(500).json({error:'retry'})}
+ return res.sendStatus(200);
+});
 app.get('/webhook', (req,res)=>{const x=req.query; if(x['hub.mode']==='subscribe'&&VERIFY_TOKEN&&x['hub.verify_token']===VERIFY_TOKEN)return res.status(200).type('text/plain').send(String(x['hub.challenge']||''));res.sendStatus(403)});
 // RAW body é essencial: assinatura HMAC deve ser verificada antes do parse.
 app.post('/webhook',express.raw({type:'application/json',limit:'512kb'}),async(req,res)=>{
@@ -131,16 +161,30 @@ async function handleInbound(id,wa,text){const client=await pool.connect();try{a
  await client.query("INSERT INTO outgoing(wa_id,body,due_at) VALUES($1,$2,now()+($3 * interval '1 second'))",[wa,result.reply,s.delaySeconds]);
  await client.query('COMMIT');
  }catch(e){await client.query('ROLLBACK');throw e}finally{client.release()}}
+async function sendEvolution(to,body){
+ const url=`${EVO_URL}/message/sendText/${encodeURIComponent(EVO_INSTANCE)}`;
+ const resp=await fetch(url,{method:'POST',headers:{apikey:EVO_KEY,'Content-Type':'application/json'},body:JSON.stringify({number:to,text:body}),signal:AbortSignal.timeout(15000)});
+ const data=await resp.json().catch(()=>({}));
+ if(!resp.ok)throw new Error(`Evolution HTTP ${resp.status}: ${JSON.stringify(data).slice(0,250)}`);
+ return data.key?.id||null;
+}
 async function sendMeta(to,body){const resp=await fetch(`https://graph.facebook.com/${GRAPH_VERSION}/${PHONE_ID}/messages`,{method:'POST',headers:{Authorization:`Bearer ${ACCESS_TOKEN}`,'Content-Type':'application/json'},body:JSON.stringify({messaging_product:'whatsapp',recipient_type:'individual',to,type:'text',text:{preview_url:false,body}}),signal:AbortSignal.timeout(15000)});const data=await resp.json().catch(()=>({}));if(!resp.ok)throw new Error(`Meta HTTP ${resp.status}: ${JSON.stringify(data).slice(0,350)}`);return data.messages?.[0]?.id||null}
 let running=false;async function worker(){if(running)return;running=true;try{for(let i=0;i<10;i++){
   const claimed=await q("UPDATE outgoing SET status='processing',attempts=attempts+1 WHERE id=(SELECT id FROM outgoing WHERE status='pending' AND due_at<=now() ORDER BY id FOR UPDATE SKIP LOCKED LIMIT 1) RETURNING *");if(!claimed.rowCount)break;const job=claimed.rows[0];
   try{const s=await settings();if(!s.enabled) {await q("UPDATE outgoing SET status='cancelled',error='Automação desativada' WHERE id=$1",[job.id]);continue}
    if(!SEND_ENABLED){await q("UPDATE outgoing SET status='simulated',sent_at=now() WHERE id=$1",[job.id]);continue}
-   const messageId=await sendMeta(job.wa_id,job.body);await q("UPDATE outgoing SET status='sent',sent_at=now(),message_id=$2,error=NULL WHERE id=$1",[job.id,messageId]);
+   const messageId=PROVIDER==='evolution'?await sendEvolution(job.wa_id,job.body):await sendMeta(job.wa_id,job.body);await q("UPDATE outgoing SET status='sent',sent_at=now(),message_id=$2,error=NULL WHERE id=$1",[job.id,messageId]);
   }catch(e){await q("UPDATE outgoing SET status='failed',error=$2 WHERE id=$1",[job.id,String(e.message).slice(0,500)]);console.error('Erro de envio:',String(e.message).slice(0,160))}
  }}catch(e){console.error('worker:',e.message)}finally{running=false}}
 // Middleware de erro preserva a estabilidade do servidor.
 app.use(express.static(path.join(path.dirname(fileURLToPath(import.meta.url)),'public')));
 app.use((err,req,res,next)=>{console.error('API:',err.message);res.status(500).json({error:'Erro interno'})});
-await init();setInterval(worker,1500).unref();
-app.listen(PORT,'0.0.0.0',()=>console.log(`ETICCA online na porta ${PORT}; envio real ${SEND_ENABLED?'ATIVO':'DESATIVADO'}`));
+let dbReady=false;
+async function connectDatabase(){
+ try{await init();dbReady=true;console.log('ETICCA: banco conectado');}
+ catch(e){dbReady=false;console.error('ETICCA: falha no banco, nova tentativa em 30s:',e.message);setTimeout(connectDatabase,30000).unref();}
+}
+app.use((req,res,next)=>{if(!dbReady && req.path!=='/health')return res.status(503).json({error:'Banco temporariamente indisponível'});next()});
+setInterval(()=>{if(dbReady)worker()},1500).unref();
+app.listen(PORT,'0.0.0.0',()=>console.log(`ETICCA online na porta ${PORT}; provedor ${PROVIDER}; envio real ${SEND_ENABLED?'ATIVO':'DESATIVADO'}`));
+connectDatabase();
