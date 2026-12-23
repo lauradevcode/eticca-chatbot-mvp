@@ -76,10 +76,17 @@ const json=express.json({limit:'150kb'});
 app.get('/health',async(req,res)=>{try{await q('SELECT 1');res.json({ok:true,metaSendEnabled:SEND_ENABLED})}catch{res.status(503).json({ok:false})}});
 app.post('/webhook/evolution',express.json({limit:'512kb'}),async(req,res)=>{
  if(PROVIDER!=='evolution') return res.sendStatus(404);
- if(!EVO_WEBHOOK_SECRET) return res.sendStatus(503);
- const provided=String(req.get('x-eticca-webhook-secret')||'');
- const a=Buffer.from(provided),b=Buffer.from(EVO_WEBHOOK_SECRET);
- if(a.length!==b.length||!crypto.timingSafeEqual(a,b))return res.sendStatus(403);
+ // Aceita o segredo dedicado ou a chave da Evolution enviada no header apikey.
+ // Nunca processa webhook sem credencial valida.
+ const matchesSecret=(provided,expected)=>{
+  if(!provided||!expected)return false;
+  const a=Buffer.from(provided),b=Buffer.from(expected);
+  return a.length===b.length&&crypto.timingSafeEqual(a,b);
+ };
+ const authorized=matchesSecret(String(req.get('x-eticca-webhook-secret')||''),EVO_WEBHOOK_SECRET)
+  ||matchesSecret(String(req.get('apikey')||''),EVO_KEY);
+ if(!EVO_WEBHOOK_SECRET&&!EVO_KEY)return res.sendStatus(503);
+ if(!authorized)return res.sendStatus(403);
  const event=String(req.body?.event||'').toLowerCase().replace(/_/g,'.');
  if(event!=='messages.upsert')return res.sendStatus(200);
  if(req.body?.instance && req.body.instance!==EVO_INSTANCE)return res.sendStatus(200);
