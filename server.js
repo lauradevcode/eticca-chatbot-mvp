@@ -46,9 +46,9 @@ const seedMenus = [
  {id:'loja',title:'ETICCA · Loja',body:'Escolha a categoria de produtos:',options:[{label:'Para você',reply:'Você escolheu produtos para você. Nossa equipe poderá apresentar as opções disponíveis.',handoff:true},{label:'Para coachees',reply:'Você escolheu produtos para coachees. Nossa equipe continuará o atendimento.',handoff:true},{label:'Voltar à ETICCA',next:'eticca'},{label:'Menu principal',next:'inicio'}]}
 ];
 // Textos de atendimento com quebras de linha reais; URLs em linhas separadas.
-const capelaniaInfo = 'Curso de Capelania ETICCA\\n\\nConheça o treinamento, conteúdo e informações:\\nhttps://www.eticcaparatodos.com.br/treinamentos/\\n\\nValor informado: R$ 300,00.\\n\\nPara receber o link de pagamento, digite 1.\\nPara falar com uma atendente, digite 2.\\nPara voltar à ETICCA, digite 3.';
-const capelaniaMenu = {id:'capelania',title:'Capelania',body:'Curso de Capelania ETICCA\\n\\nInformações sobre os treinamentos:\\nhttps://www.eticcaparatodos.com.br/treinamentos/\\n\\nValor informado: R$ 300,00. Como deseja continuar?',options:[{label:'Receber link de pagamento',next:'capelania_pagamento'},{label:'Falar com uma atendente',reply:'Certo! Seu atendimento será encaminhado para nossa equipe. Escreva sua dúvida nesta conversa e aguarde o retorno.',handoff:true},{label:'Voltar à ETICCA',next:'eticca'}]};
-const pagamentoMenu = {id:'capelania_pagamento',title:'Pagamento Capelania',body:'Curso de Capelania ETICCA — R$ 300,00\\n\\nLink de pagamento:\\nhttps://mpago.la/2EjLzZF\\n\\nApós concluir, guarde o comprovante. O pagamento não é confirmado automaticamente por este chatbot.\\n\\nPrecisa de ajuda?',options:[{label:'Falar com uma atendente',reply:'Certo! Sua solicitação foi encaminhada à equipe. Se já pagou, informe aqui para que a equipe confira o pagamento.',handoff:true},{label:'Voltar à Capelania',next:'capelania'},{label:'Menu principal',next:'inicio'}]};
+const capelaniaInfo = 'Curso de Capelania ETICCA\n\nConheça o treinamento, conteúdo e informações:\nhttps://www.eticcaparatodos.com.br/treinamentos/\n\nValor informado: R$ 300,00.\n\nPara receber o link de pagamento, digite 1.\nPara falar com uma atendente, digite 2.\nPara voltar à ETICCA, digite 3.';
+const capelaniaMenu = {id:'capelania',title:'Capelania',body:'Curso de Capelania ETICCA\n\nInformações sobre os treinamentos:\nhttps://www.eticcaparatodos.com.br/treinamentos/\n\nValor informado: R$ 300,00. Como deseja continuar?',options:[{label:'Receber link de pagamento',next:'capelania_pagamento'},{label:'Falar com uma atendente',reply:'Certo! Seu atendimento será encaminhado para nossa equipe. Escreva sua dúvida nesta conversa e aguarde o retorno.',handoff:true},{label:'Voltar à ETICCA',next:'eticca'}]};
+const pagamentoMenu = {id:'capelania_pagamento',title:'Pagamento Capelania',body:'Curso de Capelania ETICCA — R$ 300,00\n\nLink de pagamento:\nhttps://mpago.la/2EjLzZF\n\nApós concluir, guarde o comprovante. O pagamento não é confirmado automaticamente por este chatbot.\n\nPrecisa de ajuda?',options:[{label:'Falar com uma atendente',reply:'Certo! Sua solicitação foi encaminhada à equipe. Se já pagou, informe aqui para que a equipe confira o pagamento.',handoff:true},{label:'Voltar à Capelania',next:'capelania'},{label:'Menu principal',next:'inicio'}]};
 const atendenteOption = {label:'Falar com uma atendente',reply:'Seu atendimento foi encaminhado para nossa equipe. Escreva sua dúvida nesta conversa e aguarde o retorno.',handoff:true};
 const defaultSettings={enabled:true,mode:'always',start:'08:00',end:'18:00',days:[1,2,3,4,5],delaySeconds:3,timezone:'America/Sao_Paulo',welcomeMenu:'inicio'};
 async function init(){
@@ -95,7 +95,7 @@ async function init(){
  // Corrige mensagens antigas que tenham sequências literais de quebra de linha.
  const allMenus=await q('SELECT id,body,options FROM flow_menus');
  for(const menu of allMenus.rows){
-  const fix=s=>typeof s==='string'?s.replace(/\\\\r\\\\n|\\\\n/g,'\\n'):s;
+  const fix=s=>typeof s==='string'?s.replace(/\\\\r\\\n|\\\n/g,'\n'):s;
   const body=fix(menu.body);
   const options=menu.options.map(o=>({...o,reply:fix(o.reply)}));
   if(body!==menu.body||options.some((o,i)=>o.reply!==menu.options[i].reply))
