@@ -95,7 +95,7 @@ async function init(){
  // Corrige mensagens antigas que tenham sequências literais de quebra de linha.
  const allMenus=await q('SELECT id,body,options FROM flow_menus');
  for(const menu of allMenus.rows){
-  const fix=s=>typeof s==='string'?s.replace(/\\\\r\\\n|\\\n/g,'\n'):s;
+  const fix=s=>typeof s==='string'?s.replace(/\\r\\n|\\n/g,'\n'):s;
   const body=fix(menu.body);
   const options=menu.options.map(o=>({...o,reply:fix(o.reply)}));
   if(body!==menu.body||options.some((o,i)=>o.reply!==menu.options[i].reply))
